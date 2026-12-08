@@ -1,0 +1,33 @@
+name: SSH Policy Test
+
+# verify-pr-signatures.sh runs as every repo's commit-signature check, so a
+# change here can break every repo's PR check at once. Run the self-test on any
+# PR that touches it.
+
+on:
+  pull_request:
+    paths:
+      - "ssh-policy/verify-pr-signatures.sh"
+      - "ssh-policy/test-verify-pr-signatures.sh"
+      - ".github/workflows/verify-commit-signatures.yml"
+      - ".github/workflows/ssh-policy-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: verify-pr-signatures self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Run self-test
+        run: ssh-policy/test-verify-pr-signatures.sh
+
+      - name: Lint the scripts
+        run: |
+          shellcheck --severity=style \
+            ssh-policy/verify-pr-signatures.sh \
+            ssh-policy/test-verify-pr-signatures.sh

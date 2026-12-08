@@ -55,7 +55,10 @@ while IFS= read -r encoded; do
   sha=$(echo "$encoded" | base64 -d | jq -r '.sha')
   author=$(echo "$encoded" | base64 -d | jq -r '.author.login // "unknown"')
   committer=$(echo "$encoded" | base64 -d | jq -r '.committer.login // "unknown"')
-  message=$(echo "$encoded" | base64 -d | jq -r '.commit.message' | head -1)
+  # Take the subject inside jq. Piping into `head -1` let head exit before jq
+  # finished writing a long message, and under pipefail jq's "Broken pipe"
+  # (exit 2) failed the whole check at random on PRs with long squash messages.
+  message=$(echo "$encoded" | base64 -d | jq -r '.commit.message // "" | split("\n")[0] // ""')
   short_sha="${sha:0:8}"
 
   checked=$((checked + 1))
@@ -94,7 +97,9 @@ while IFS= read -r encoded; do
   fi
 
   # CHECK 2: SSH signature format
-  if [ -z "$signature" ] || ! echo "$signature" | grep -q "BEGIN SSH SIGNATURE"; then
+  # A here-string, not `echo | grep -q`: grep -q exits at the first match, and a
+  # writer still writing would get SIGPIPE and turn a match into a failure.
+  if [ -z "$signature" ] || ! grep -q "BEGIN SSH SIGNATURE" <<<"$signature"; then
     echo "  FAIL: not SSH-signed (GPG or unknown format)"
     echo "::error title=Non-SSH signature::${short_sha} by ${author}: policy requires gpg.format=ssh"
     failed=$((failed + 1))
