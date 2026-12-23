@@ -1,5 +1,10 @@
 name: Verify Commit Signatures
 
+# The org ruleset "Protect Default Branches" requires this one workflow, so every
+# job in it gates merges in every repo. It has two: commit signatures, and the
+# commit-message rules in commit-policy/. Keep the name and path: the ruleset
+# points at this file.
+
 on:
   workflow_call:
   pull_request:
@@ -63,3 +68,55 @@ jobs:
             "${{ github.repository }}" \
             "${{ github.event.pull_request.number }}" \
             "${RUNNER_TEMP}/approved-signing-keys"
+
+  # Same check as commit-message-adherence.yml, inlined so that it is required
+  # org-wide without a second ruleset entry or a caller file in each repo. Keep
+  # the two in step (commit-policy/test.sh compares them); that file explains the
+  # checkout order, the commit range and the cutoff date.
+  commit-messages:
+    name: Commit message adherence
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Narrower than the workflow default: this job needs no cloud identity.
+    permissions:
+      contents: read
+    steps:
+      - name: Skip on merge_group (already checked at PR time)
+        if: ${{ github.event_name == 'merge_group' }}
+        run: echo "Commit messages were checked on the source PR; nothing to re-check in the merge queue."
+
+      - name: Checkout PR head with full commit history
+        if: ${{ github.event_name != 'merge_group' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Checkout commit-message policy
+        if: ${{ github.event_name != 'merge_group' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: ${{ github.repository_owner }}/.github
+          path: dot-github
+
+      - name: Check commit messages introduced by this PR
+        if: ${{ github.event_name != 'merge_group' }}
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Anchor on the *current* tip of the base branch, not on
+          # pull_request.base.sha. base.sha is the base tip as of the event; if
+          # the branch later merged a newer base in, commits between the two
+          # would fall inside the range and the check would judge commits the
+          # PR author never wrote.
+          git fetch --no-tags --force --filter=blob:none origin \
+            "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
+          # The cutoff is when this became required org-wide. PRs already open with
+          # an AI trailer were not made to rewrite reviewed commits.
+          dot-github/commit-policy/check-commit-messages.sh \
+            --base "refs/remotes/origin/${BASE_REF}" \
+            --head "${HEAD_SHA}" \
+            --authored-since "2026-12-24T00:00:00Z"
