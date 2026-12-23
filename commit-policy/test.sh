@@ -380,6 +380,39 @@ expect_cmd usage-error "an unfetched base ref is an error, not a pass" \
   "$CHECK" --base refs/remotes/origin/does-not-exist --head dirty-branch
 
 echo ""
+echo "== cutoff date"
+
+# 20:00 at -05:00 is 01:00 UTC the next day, so a cutoff that compared local
+# dates would wrongly skip this commit.
+git checkout -q -b dated-branch new-main
+# --no-verify: the hook tests above left the hook installed in this repo.
+GIT_AUTHOR_DATE='2026-12-23T20:00:00-05:00' git commit -q --allow-empty --no-verify \
+  -m 'feat: dated work' -m 'Co-authored-by: Cursor <cursoragent@cursor.com>'
+expect_cmd fail "AI trailer authored after the cutoff, across a timezone" \
+  "$CHECK" --base new-main --head dated-branch --authored-since 2026-12-24T00:00:00Z
+expect_cmd fail "AI trailer authored exactly at the cutoff" \
+  "$CHECK" --base new-main --head dated-branch --authored-since 2026-12-24T01:00:00Z
+expect_cmd pass "AI trailer authored before the cutoff" \
+  "$CHECK" --base new-main --head dated-branch --authored-since 2026-12-24T01:00:01Z
+expect_cmd usage-error "a malformed cutoff is an error, not a pass" \
+  "$CHECK" --base new-main --head dated-branch --authored-since tomorrow
+expect_cmd usage-error "an empty cutoff is an error, not a pass" \
+  "$CHECK" --base new-main --head dated-branch --authored-since ""
+
+echo ""
+echo "== workflow copies"
+
+# The check runs from two workflows: the org-required one and the reusable one.
+# Compare everything from the first line of the check's script to the end.
+workflows="${SCRIPT_DIR}/../.github/workflows"
+check_script() { sed -n '/# Anchor on the \*current\* tip/,$p' "$1"; }
+check_script "${workflows}/verify-commit-signatures.yml" > "${tmpdir}/required"
+check_script "${workflows}/commit-message-adherence.yml" > "${tmpdir}/reusable"
+expect_cmd pass "the required workflow has the check" test -s "${tmpdir}/required"
+expect_cmd pass "both workflows run the same check" \
+  diff "${tmpdir}/required" "${tmpdir}/reusable"
+
+echo ""
 if [ "$failed" -gt 0 ]; then
   echo "FAILED: ${failed} failed, ${passed} passed."
   exit 1

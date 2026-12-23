@@ -108,14 +108,16 @@ Three details in the workflow carry that guarantee, and are worth preserving:
   required to compute the range; file contents are not, since only messages are
   read. The filter keeps a full-history fetch cheap on a large monorepo.
 
-## Wire it into a repo
+## Where it runs
 
-Two routes. Both end at the same reusable workflow.
+**Every repo, already.** The check is the `Commit message adherence` job in
+[`verify-commit-signatures.yml`](../.github/workflows/verify-commit-signatures.yml),
+the workflow the org ruleset "Protect Default Branches" requires. No repo needs a
+file for it. That job repeats the steps of `commit-message-adherence.yml`; change
+both together. [`test.sh`](test.sh) fails if their scripts differ.
 
-**Org required workflow** (how `Verify Commit Signatures` is wired) — point the
-org's required-workflow setting at
-`Atum-Labs/.github/.github/workflows/commit-message-adherence.yml@main`. No file
-in any repo. Preferred for org-wide rollout.
+Commits authored before 2026-12-24 00:00 UTC are skipped (`--authored-since`),
+because PRs were already open with AI trailers when the check became required.
 
 **Per-repo caller** — copy
 [`../workflow-templates/commit-message-adherence.yml`](../workflow-templates/commit-message-adherence.yml)

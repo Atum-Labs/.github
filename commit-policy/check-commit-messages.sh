@@ -19,6 +19,8 @@
 #   --rules-dir <dir>   Where the rules live (default: <script dir>/rules)
 #   --only <a,b>        Run only these rules
 #   --skip <a,b>        Skip these rules
+#   --authored-since <t>  Skip commits authored before <t> (UTC, YYYY-MM-DDTHH:MM:SSZ).
+#                       Ignored with --message-file.
 #
 # --base/--head is the form CI uses, and the reason this check exists. It asks
 # git for the commits reachable from <head> but NOT from <base> — the commits
@@ -49,6 +51,7 @@ REV=""
 MESSAGE_FILE=""
 ONLY=""
 SKIP=""
+AUTHORED_SINCE=""
 
 die() {
   echo "Error: $*" >&2
@@ -74,6 +77,7 @@ while [ $# -gt 0 ]; do
     --rules-dir) RULES_DIR="${2:-}"; shift 2 ;;
     --only) ONLY="${2:-}"; shift 2 ;;
     --skip) SKIP="${2:-}"; shift 2 ;;
+    --authored-since) AUTHORED_SINCE="${2:-}"; [ -n "$AUTHORED_SINCE" ] || die "--authored-since needs a time"; shift 2 ;;
     --list) MODE="list"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
@@ -81,6 +85,11 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$MODE" ] || { usage >&2; exit 2; }
+# A malformed cutoff would compare wrongly and could skip every commit.
+if [ -n "$AUTHORED_SINCE" ]; then
+  [[ "$AUTHORED_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+    || die "--authored-since must look like 2026-12-24T00:00:00Z, got '${AUTHORED_SINCE}'"
+fi
 [ -d "$RULES_DIR" ] || die "rules directory not found: ${RULES_DIR}"
 
 in_list() {
@@ -127,6 +136,7 @@ trap 'rm -rf "$tmpdir"' EXIT
 
 failed_messages=0
 checked=0
+skipped_old=0
 # Newline-delimited list of rule indices that failed at least once, so each
 # rule's remediation is printed once at the end rather than per commit.
 failed_rule_indices=""
@@ -196,10 +206,20 @@ require_rev() {
 }
 
 check_revs() {
-  local sha subject
+  local sha subject authored
   while IFS= read -r sha; do
     [ -n "$sha" ] || continue
     subject="$(git log -1 --format=%s "$sha")"
+    if [ -n "$AUTHORED_SINCE" ]; then
+      # Both sides are UTC in one fixed-width format, so text order is time order.
+      # Author date, not committer date: a rebase or merge must not make an old
+      # commit look new.
+      authored="$(TZ=UTC0 git log -1 --date='format-local:%Y-%m-%dT%H:%M:%SZ' --format=%ad "$sha")"
+      if [[ "$authored" < "$AUTHORED_SINCE" ]]; then
+        skipped_old=$((skipped_old + 1))
+        continue
+      fi
+    fi
     git log -1 --format=%B "$sha" > "${tmpdir}/msg"
     git log -1 --format='author: %an <%ae>
 committer: %cn <%ce>' "$sha" > "${tmpdir}/ident"
@@ -279,7 +299,15 @@ case "$MODE" in
     ;;
 esac
 
+if [ "$skipped_old" -gt 0 ]; then
+  echo "Skipped ${skipped_old} commit(s) authored before ${AUTHORED_SINCE}."
+fi
+
 if [ "$checked" -eq 0 ]; then
+  if [ "$skipped_old" -gt 0 ]; then
+    echo "No newer commit messages to check."
+    exit 0
+  fi
   echo "No commit messages to check — nothing this branch adds to the base branch."
   exit 0
 fi

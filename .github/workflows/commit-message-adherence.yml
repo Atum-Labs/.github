@@ -89,6 +89,9 @@ jobs:
           git fetch --no-tags --force --filter=blob:none origin \
             "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
 
+          # The cutoff is when this became required org-wide. PRs already open with
+          # an AI trailer were not made to rewrite reviewed commits.
           dot-github/commit-policy/check-commit-messages.sh \
             --base "refs/remotes/origin/${BASE_REF}" \
-            --head "${HEAD_SHA}"
+            --head "${HEAD_SHA}" \
+            --authored-since "2026-12-24T00:00:00Z"

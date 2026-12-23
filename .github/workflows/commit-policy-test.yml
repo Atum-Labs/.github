@@ -9,6 +9,7 @@ on:
     paths:
       - "commit-policy/**"
       - ".github/workflows/commit-message-adherence.yml"
+      - ".github/workflows/verify-commit-signatures.yml"
       - ".github/workflows/commit-policy-test.yml"
 
 permissions:
